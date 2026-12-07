@@ -48,9 +48,8 @@ class MLPModel(object):
             # filter = prepare_filter_policy(filter_path=filter_path)
             self.filter = filter
 
-    def run(self, x, topk=10):
-        if hasattr(self, 'topk'):
-            topk = self.topk if self.topk else topk
+    def run(self, x, topk=None):
+        topk = self.topk if topk is None and self.topk else (topk or 10)
         
         arr = preprocess(x, self.fp_dim)
         arr = np.reshape(arr, [-1, arr.shape[0]])

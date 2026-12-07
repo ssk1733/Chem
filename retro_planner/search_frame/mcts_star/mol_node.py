@@ -32,6 +32,18 @@ class MolNode:
         self.open = True    # before expansion: True, after expansion: False
         # self.rolloutable = True
         self.go_back = False
+        # Search-extension metadata. These fields do not alter baseline MCTS*
+        # semantics when memory/local repair are disabled.
+        self.incoming_candidate_rank = None
+        self.incoming_parent_top_k = None
+        self.expansion_top_k = 0
+        self.repair_attempts = 0
+        self.repair_exhausted = False
+        self.candidate_identities = set()
+        self.incoming_source = None
+        self.incoming_prior = 0.0
+        self.incoming_database_reaction_ids = ()
+        self.selection_visits = 0
         if is_known:
             self.open = False
             # self.rolloutable = False

@@ -751,27 +751,107 @@ def prepare_molstar_planner(one_step,
                             viz=False,
                             viz_dir=None,
                             search_strategy='DFS',
-                            keep_search=False):
+                            keep_search=False,
+                            memory_enabled=False,
+                            memory_path=None,
+                            memory_candidate_weight=0.10,
+                            memory_min_observations=1,
+                            memory_top_k_increment=10,
+                            memory_max_top_k=50,
+                            local_repair_enabled=False,
+                            local_repair_max_top_k=None,
+                            local_repair_rank_scale=1.0,
+                            local_repair_retry_growth=1.5,
+                            local_repair_min_increment=2,
+                            local_repair_max_attempts_per_node=1,
+                            local_repair_max_total_repairs=10,
+                            local_repair_root=True,
+                            database_enabled=False,
+                            database_path=None,
+                            database_top_k=20,
+                            hybrid_candidate_beam_width=40,
+                            respect_reaction_direction=True,
+                            allow_unknown_direction=True,
+                            source_aware_selection=True,
+                            mcts_exploration_constant=1.4,
+                            mcts_epsilon=0.10,
+                            mcts_random_seed=100):
 
+    from retro_planner.agent_tools.enhancements import SearchEnhancementController
+    from retro_planner.agent_tools.hybrid_expansion import HybridExpansionTool
     from retro_planner.search_frame.mcts_star.molmcts_star import mol_planner
 
+    if database_enabled:
+        one_step = HybridExpansionTool(
+            one_step,
+            starting_mols=starting_mols,
+            database_path=database_path,
+            database_top_k=database_top_k,
+            candidate_beam_width=hybrid_candidate_beam_width,
+            respect_reaction_direction=respect_reaction_direction,
+            allow_unknown_direction=allow_unknown_direction,
+        )
 
-    def expansion_handle(x):
-        return one_step.run(x)
+    enhancements = SearchEnhancementController(
+        one_step,
+        base_top_k=expansion_topk,
+        memory_enabled=memory_enabled,
+        memory_path=memory_path,
+        memory_candidate_weight=memory_candidate_weight,
+        memory_min_observations=memory_min_observations,
+        memory_top_k_increment=memory_top_k_increment,
+        memory_max_top_k=memory_max_top_k,
+        local_repair_enabled=local_repair_enabled,
+        local_repair_max_top_k=local_repair_max_top_k,
+        local_repair_rank_scale=local_repair_rank_scale,
+        local_repair_retry_growth=local_repair_retry_growth,
+        local_repair_min_increment=local_repair_min_increment,
+        local_repair_max_attempts_per_node=local_repair_max_attempts_per_node,
+        local_repair_max_total_repairs=local_repair_max_total_repairs,
+        local_repair_root=local_repair_root,
+    )
+
+    def expansion_handle(x, topk=None):
+        return enhancements.predict(x, top_k=topk)
 
     def plan_handle(x, y=0):
-        return mol_planner(target_mol=x,
-                           target_mol_id=y,
-                           starting_mols=starting_mols,
-                           expand_fn=expansion_handle,
-                           iterations=iterations,
-                           max_depth=max_depth,
-                           exclude_target=exclude_target,
-                           viz=viz,
-                           viz_dir=viz_dir,
-                           value_fn=value_fn,
-                           keep_search=keep_search)
+        initial_top_k = enhancements.begin(x)
+        try:
+            result = mol_planner(
+                target_mol=x,
+                target_mol_id=y,
+                starting_mols=starting_mols,
+                expand_fn=expansion_handle,
+                iterations=iterations,
+                max_depth=max_depth,
+                exclude_target=exclude_target,
+                viz=viz,
+                viz_dir=viz_dir,
+                value_fn=value_fn,
+                keep_search=keep_search,
+                expansion_topk=initial_top_k,
+                repair_policy=(
+                    enhancements.repair_policy if local_repair_enabled else None
+                ),
+                repair_max_attempts_per_node=local_repair_max_attempts_per_node,
+                repair_max_total_repairs=local_repair_max_total_repairs,
+                repair_root=local_repair_root,
+                repair_event_callback=enhancements.record_repair_event,
+                source_aware_selection=(
+                    bool(source_aware_selection) and bool(database_enabled)),
+                mcts_exploration_constant=mcts_exploration_constant,
+                mcts_epsilon=mcts_epsilon,
+                mcts_random_seed=mcts_random_seed,
+            )
+        except Exception:
+            enhancements.finish(False, None)
+            plan_handle.last_metadata = enhancements.metadata()
+            raise
+        plan_handle.last_metadata = enhancements.finish(result[0], result[1])
+        return result
 
+    plan_handle.last_metadata = {}
+    plan_handle.enhancement_controller = enhancements
     return plan_handle
 
 

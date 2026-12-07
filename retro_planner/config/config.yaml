@@ -16,6 +16,36 @@ stock_limit_dict:
 exclude_target: true
 search_strategy: "MCTS_STAR"
 keep_search: true
+
+# Optional local agent tools (disabled to preserve the original baseline).
+memory_enabled: false
+memory_path: null
+memory_candidate_weight: 0.10
+memory_min_observations: 1
+memory_top_k_increment: 10
+memory_max_top_k: 50
+local_repair_enabled: false
+local_repair_max_top_k: 100
+local_repair_rank_scale: 1.0
+local_repair_retry_growth: 1.5
+local_repair_min_increment: 2
+local_repair_max_attempts_per_node: 1
+local_repair_max_total_repairs: 10
+local_repair_root: true
+
+# Optional synchronous GraphFP/DMPNNFP + local reaction database expansion.
+# The packaged default database is retro_planner/data/enzyme_retro.db.
+database_enabled: false
+database_path: null
+database_top_k: 20
+hybrid_candidate_beam_width: 40
+respect_reaction_direction: true
+allow_unknown_direction: true
+source_aware_selection: true
+mcts_exploration_constant: 1.4
+mcts_epsilon: 0.10
+mcts_random_seed: 100
+
 # single step
 one_step_model_configs:
   # mlp

@@ -3,7 +3,10 @@ import logging
 
 
 class ReactionNode:
-    def __init__(self, parent, cost, template):
+    def __init__(
+        self, parent, cost, template, candidate_rank=None, parent_top_k=None,
+        source="MODEL", prior=0.0, database_reaction_ids=(), metadata=None,
+    ):
         self.parent = parent
         
         self.depth = self.parent.depth + 1
@@ -11,6 +14,12 @@ class ReactionNode:
 
         self.cost = cost
         self.template = template
+        self.candidate_rank = candidate_rank
+        self.parent_top_k = parent_top_k
+        self.source = str(source or "MODEL")
+        self.prior = float(prior or 0.0)
+        self.database_reaction_ids = tuple(database_reaction_ids or ())
+        self.metadata = dict(metadata or {})
         self.children = []
         self.value = None   # [V(m | subtree_m) for m in children].sum() + cost
         self.succ_value = np.inf    # total cost for existing solution
@@ -47,8 +56,14 @@ class ReactionNode:
             for mol in self.children:
                 self.succ_value += mol.succ_value
 
-        self.target_value = self.parent.v_target() - self.parent.v_self() + \
-                            self.value
+        parent_target = self.parent.v_target()
+        parent_value = self.parent.v_self()
+        if np.isinf(parent_target) and np.isinf(parent_value):
+            # Local repair may append an alternative below a previously failed
+            # (infinite-valued) OR node. Full tree recomputation follows.
+            self.target_value = self.value
+        else:
+            self.target_value = parent_target - parent_value + self.value
         # if not rollout:
         #     self.open = False
         # else:

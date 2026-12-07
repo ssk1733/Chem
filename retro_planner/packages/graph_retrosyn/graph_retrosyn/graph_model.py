@@ -207,9 +207,9 @@ class GraphModel(object):
             
             self.filter = filter
 
-    def run(self, data, topk=10, run_from_pred=False):
-        if hasattr(self, 'topk'):
-            topk = self.topk if self.topk else topk
+    def run(self, data, topk=None, run_from_pred=False):
+        # None preserves the configured default; explicit values support repair.
+        topk = self.topk if topk is None and self.topk else (topk or 10)
         
         def run_one_rxn(x, rule_k):
             reactants = []

@@ -78,17 +78,28 @@ class MolTree:
 
         return mol_node
 
-    def _add_reaction_and_mol_nodes(self, cost, mols, parent, template, ancestors):
+    def _add_reaction_and_mol_nodes(
+            self, cost, mols, parent, template, ancestors, candidate_rank=None,
+            parent_top_k=None, source="MODEL", prior=0.0,
+            database_reaction_ids=(), metadata=None):
         assert cost >= 0
 
         for mol in mols:
             if mol in ancestors:
                 return
 
-        reaction_node = ReactionNode(parent, cost, template)
+        reaction_node = ReactionNode(
+            parent, cost, template, candidate_rank, parent_top_k, source, prior,
+            database_reaction_ids, metadata)
         current_mol_nodes = []
         for mol in mols:
             new_mol_node = self._add_mol_node(mol, reaction_node)
+            new_mol_node.incoming_candidate_rank = candidate_rank
+            new_mol_node.incoming_parent_top_k = parent_top_k
+            new_mol_node.incoming_source = reaction_node.source
+            new_mol_node.incoming_prior = reaction_node.prior
+            new_mol_node.incoming_database_reaction_ids = (
+                reaction_node.database_reaction_ids)
             current_mol_nodes.append(new_mol_node)
         for new_mol_node in current_mol_nodes:
             for sibling_mol_node in current_mol_nodes:
@@ -141,7 +152,11 @@ class MolTree:
         rollout_next = grandchildren[np.argmin(grandchildren_values)]
         return rollout_next
 
-    def expand(self, mol_node, reactant_lists, costs, templates, max_depth=10):  # TODO 添加最大深度
+    def expand(
+            self, mol_node, reactant_lists, costs, templates, max_depth=10,
+            expansion_top_k=None, sources=None, source_ranks=None,
+            source_top_ks=None, priors=None, database_reaction_ids=None,
+            candidate_metadata=None):  # TODO 添加最大深度
         assert not mol_node.is_known and not mol_node.children
 
         if (costs is None) or (mol_node.depth > max_depth):  # 已经添加最大深度    # No expansion results
@@ -151,10 +166,23 @@ class MolTree:
             return self.succ, mol_node.succ
 
         assert mol_node.open
+        mol_node.expansion_top_k = int(expansion_top_k or len(costs))
         ancestors = mol_node.get_ancestors()
         for i in range(len(costs)):
-            self._add_reaction_and_mol_nodes(costs[i], reactant_lists[i],
-                                             mol_node, templates[i], ancestors)
+            identity = (tuple(sorted(reactant_lists[i])), str(templates[i]))
+            if identity in mol_node.candidate_identities:
+                continue
+            reaction = self._add_reaction_and_mol_nodes(
+                costs[i], reactant_lists[i], mol_node, templates[i], ancestors,
+                candidate_rank=(source_ranks[i] if source_ranks else i + 1),
+                parent_top_k=(source_top_ks[i] if source_top_ks else mol_node.expansion_top_k),
+                source=(sources[i] if sources else "MODEL"),
+                prior=(priors[i] if priors else np.exp(-float(costs[i]))),
+                database_reaction_ids=(
+                    database_reaction_ids[i] if database_reaction_ids else ()),
+                metadata=(candidate_metadata[i] if candidate_metadata else None))
+            if reaction is not None:
+                mol_node.candidate_identities.add(identity)
 
         if len(mol_node.children) == 0:      # No valid expansion results
             assert mol_node.init_values(no_child=True) == np.inf
@@ -172,15 +200,93 @@ class MolTree:
 
         return self.succ, mol_node.succ
 
-    def rollout(self, mol_node, expand_fn, max_depth=10):
+    def _recompute_tree_values(self):
+        """Recompute AND/OR values after adding repaired alternatives."""
+        def visit_molecule(node):
+            if node.is_known:
+                node.value = 0.0 if self.zero_known_value else node.pred_value
+                node.succ = True
+                node.succ_value = node.value
+                return node.value
+            if node.open and not node.children:
+                node.value = node.pred_value
+                node.succ = False
+                node.succ_value = np.inf
+                return node.value
+            for reaction in node.children:
+                visit_reaction(reaction)
+            node.value = min(
+                (reaction.value for reaction in node.children), default=np.inf)
+            node.succ = any(reaction.succ for reaction in node.children)
+            node.succ_value = min(
+                (reaction.succ_value for reaction in node.children if reaction.succ),
+                default=np.inf)
+            return node.value
+
+        def visit_reaction(node):
+            for molecule in node.children:
+                visit_molecule(molecule)
+            node.value = node.cost + sum(molecule.value for molecule in node.children)
+            node.succ = all(molecule.succ for molecule in node.children)
+            node.succ_value = (
+                node.cost + sum(molecule.succ_value for molecule in node.children)
+                if node.succ else np.inf)
+            return node.value
+
+        visit_molecule(self.root)
+        self.succ = bool(self.root.succ)
+
+        def set_targets(molecule):
+            for reaction in molecule.children:
+                reaction.target_value = (
+                    molecule.v_target() - molecule.value + reaction.value)
+                for child in reaction.children:
+                    set_targets(child)
+
+        set_targets(self.root)
+
+    def widen(
+            self, mol_node, reactant_lists, costs, templates, expansion_top_k,
+            sources=None, source_ranks=None, source_top_ks=None, priors=None,
+            database_reaction_ids=None, candidate_metadata=None):
+        """Append only unseen candidates to an already-expanded OR node."""
+        if costs is None or mol_node.is_known:
+            return 0
+        ancestors = mol_node.get_ancestors()
+        added = 0
+        for i in range(len(costs)):
+            identity = (tuple(sorted(reactant_lists[i])), str(templates[i]))
+            if identity in mol_node.candidate_identities:
+                continue
+            reaction = self._add_reaction_and_mol_nodes(
+                costs[i], reactant_lists[i], mol_node, templates[i], ancestors,
+                candidate_rank=(source_ranks[i] if source_ranks else i + 1),
+                parent_top_k=(source_top_ks[i] if source_top_ks else int(expansion_top_k)),
+                source=(sources[i] if sources else "MODEL"),
+                prior=(priors[i] if priors else np.exp(-float(costs[i]))),
+                database_reaction_ids=(
+                    database_reaction_ids[i] if database_reaction_ids else ()),
+                metadata=(candidate_metadata[i] if candidate_metadata else None))
+            if reaction is not None:
+                mol_node.candidate_identities.add(identity)
+                added += 1
+        mol_node.expansion_top_k = int(expansion_top_k)
+        if added:
+            mol_node.go_back = False
+            self._recompute_tree_values()
+        return added
+
+    def rollout(self, mol_node, expand_fn, max_depth=10, expansion_top_k=10):
         try:
-            result = expand_fn(mol_node.mol)
+            result = expand_fn(mol_node.mol, topk=expansion_top_k)
         except:
             result = None
         if result is not None and (len(result['scores']) > 0):
             reactants = result['reactants']
             scores = result['scores']
-            costs = 0.0 - np.log(np.clip(np.array(scores), 1e-3, 1.0))
+            costs = result.get('costs')
+            if costs is None:
+                costs = 0.0 - np.log(np.clip(np.array(scores), 1e-3, 1.0))
             # costs = 1.0 - np.array(scores)
             if 'templates' in result.keys():
                 templates = result['templates']
@@ -195,7 +301,14 @@ class MolTree:
             # assert mol_node.rolloutable
             assert mol_node.open
             succ, mol_node_succ = self.expand(
-                mol_node, reactant_lists, costs, templates, max_depth=max_depth)
+                mol_node, reactant_lists, costs, templates, max_depth=max_depth,
+                expansion_top_k=expansion_top_k,
+                sources=result.get('sources'),
+                source_ranks=result.get('source_ranks'),
+                source_top_ks=result.get('source_top_ks'),
+                priors=scores,
+                database_reaction_ids=result.get('database_reaction_ids'),
+                candidate_metadata=result.get('candidate_metadata'))
             return succ, mol_node_succ
 
         else:
@@ -239,7 +352,10 @@ class MolTree:
                 value=mol.succ_value,
                 template=best_reaction.template,
                 reactants=reactants,
-                cost=best_reaction.cost
+                cost=best_reaction.cost,
+                source=best_reaction.source,
+                database_reaction_ids=best_reaction.database_reaction_ids,
+                metadata=best_reaction.metadata,
             )
         syn_route.succ = True
         self.best_route = syn_route
@@ -276,7 +392,10 @@ class MolTree:
                 value=mol.succ_value,
                 template=reaction.template,
                 reactants=reactants,
-                cost=reaction.cost
+                cost=reaction.cost,
+                source=reaction.source,
+                database_reaction_ids=reaction.database_reaction_ids,
+                metadata=reaction.metadata,
             )
         syn_route.succ = True
         return syn_route

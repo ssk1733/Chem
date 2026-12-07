@@ -110,6 +110,10 @@ pip install -e ./agent
 cd ../streamlit_app
 streamlit run app.py
 ```
+## Local Agent Tools
+
+Persistent retrosynthesis memory and failure-triggered dynamic Top-k repair are available locally. See [AGENT_TOOLS.md](AGENT_TOOLS.md).
+
 ## Related repository
 [ChemEnzyRetroPlanner Agent](https://github.com/wangxr0526/ChemEnzyRetroPlanner_agent.git)
 ## Cite Us

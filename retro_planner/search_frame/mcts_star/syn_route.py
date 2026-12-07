@@ -10,6 +10,9 @@ class SynRoute:
         self.mols = [target_mol]
         self.values = [None]
         self.templates = [None]
+        self.sources = [None]
+        self.database_reaction_ids = [None]
+        self.reaction_metadata = [None]
         self.parents = [-1]
         self.children = [None]
         self.optimal = False
@@ -35,6 +38,9 @@ class SynRoute:
         self.mols.append(mol)
         self.values.append(None)
         self.templates.append(None)
+        self.sources.append(None)
+        self.database_reaction_ids.append(None)
+        self.reaction_metadata.append(None)
         self.parents.append(parent_id)
         self.children.append(None)
         # self.mol_end.append(None)
@@ -47,7 +53,8 @@ class SynRoute:
         mol_id = self.mols.index(mol)
         self.values[mol_id] = value
 
-    def add_reaction(self, mol, value, template, reactants, cost, mol_node=None):
+    def add_reaction(self, mol, value, template, reactants, cost, mol_node=None,
+                     source="MODEL", database_reaction_ids=(), metadata=None):
         assert mol in self.mols
 
         self.total_cost += cost
@@ -56,6 +63,9 @@ class SynRoute:
         parent_id = self.mols.index(mol)
         self.values[parent_id] = value
         self.templates[parent_id] = template
+        self.sources[parent_id] = str(source or "MODEL")
+        self.database_reaction_ids[parent_id] = list(database_reaction_ids or ())
+        self.reaction_metadata[parent_id] = dict(metadata or {})
         self.children[parent_id] = []
         self.costs[parent_id] = cost
         if mol_node and len(mol_node.children) == 0:
@@ -90,7 +100,10 @@ class SynRoute:
                     template=reaction_node.template,
                     reactants=reactants,
                     cost=reaction_node.cost,
-                    mol_node=mol_node
+                    mol_node=mol_node,
+                    source=reaction_node.source,
+                    database_reaction_ids=reaction_node.database_reaction_ids,
+                    metadata=reaction_node.metadata,
                 )
                 for reactant in reaction_node.children:
 
@@ -123,6 +136,9 @@ class SynRoute:
                     'type': 'reaction',
                     'smiles': '',
                     'template': self.templates[idx],
+                    'source': self.sources[idx],
+                    'database_reaction_ids': self.database_reaction_ids[idx] or [],
+                    'metadata': self.reaction_metadata[idx] or {},
                     'children': [],
 
                 }

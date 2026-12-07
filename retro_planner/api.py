@@ -97,6 +97,55 @@ class RSPlanner:
         self.search_strategy = self.config["search_strategy"]
         self.keep_search = self.config["keep_search"]
 
+        # Optional local agent extensions. Defaults preserve the original planner.
+        self.memory_enabled = bool(self.config.get("memory_enabled", False))
+        self.memory_path = self.config.get("memory_path")
+        self.memory_candidate_weight = float(
+            self.config.get("memory_candidate_weight", 0.10))
+        self.memory_min_observations = int(
+            self.config.get("memory_min_observations", 1))
+        self.memory_top_k_increment = int(
+            self.config.get("memory_top_k_increment", 10))
+        self.memory_max_top_k = max(
+            self.expansion_topk, int(self.config.get("memory_max_top_k", 50)))
+        self.local_repair_enabled = bool(
+            self.config.get("local_repair_enabled", False))
+        configured_repair_max = self.config.get("local_repair_max_top_k")
+        self.local_repair_max_top_k = max(
+            self.expansion_topk,
+            int(configured_repair_max) if configured_repair_max is not None
+            else max(50, self.expansion_topk * 2),
+        )
+        self.local_repair_rank_scale = float(
+            self.config.get("local_repair_rank_scale", 1.0))
+        self.local_repair_retry_growth = float(
+            self.config.get("local_repair_retry_growth", 1.5))
+        self.local_repair_min_increment = int(
+            self.config.get("local_repair_min_increment", 2))
+        self.local_repair_max_attempts_per_node = int(
+            self.config.get("local_repair_max_attempts_per_node", 1))
+        self.local_repair_max_total_repairs = int(
+            self.config.get("local_repair_max_total_repairs", 10))
+        self.local_repair_root = bool(
+            self.config.get("local_repair_root", True))
+        self.database_enabled = bool(
+            self.config.get("database_enabled", False))
+        self.database_path = self.config.get("database_path")
+        self.database_top_k = int(self.config.get("database_top_k", 20))
+        self.hybrid_candidate_beam_width = int(
+            self.config.get("hybrid_candidate_beam_width", 40))
+        self.respect_reaction_direction = bool(
+            self.config.get("respect_reaction_direction", True))
+        self.allow_unknown_direction = bool(
+            self.config.get("allow_unknown_direction", True))
+        self.source_aware_selection = bool(
+            self.config.get("source_aware_selection", True))
+        self.mcts_exploration_constant = float(
+            self.config.get("mcts_exploration_constant", 1.4))
+        self.mcts_epsilon = float(self.config.get("mcts_epsilon", 0.10))
+        self.mcts_random_seed = int(
+            self.config.get("mcts_random_seed", 100))
+
         # single step
         # self.use_graph_single = self.config['use_graph_single']
         self.one_step_model_configs = self.config["one_step_model_configs"]
@@ -374,6 +423,31 @@ class RSPlanner:
             search_strategy=self.search_strategy,
             value_fn=value_fn,
             keep_search=self.keep_search,
+            memory_enabled=self.memory_enabled,
+            memory_path=self.memory_path,
+            memory_candidate_weight=self.memory_candidate_weight,
+            memory_min_observations=self.memory_min_observations,
+            memory_top_k_increment=self.memory_top_k_increment,
+            memory_max_top_k=self.memory_max_top_k,
+            local_repair_enabled=self.local_repair_enabled,
+            local_repair_max_top_k=self.local_repair_max_top_k,
+            local_repair_rank_scale=self.local_repair_rank_scale,
+            local_repair_retry_growth=self.local_repair_retry_growth,
+            local_repair_min_increment=self.local_repair_min_increment,
+            local_repair_max_attempts_per_node=(
+                self.local_repair_max_attempts_per_node),
+            local_repair_max_total_repairs=self.local_repair_max_total_repairs,
+            local_repair_root=self.local_repair_root,
+            database_enabled=self.database_enabled,
+            database_path=self.database_path,
+            database_top_k=self.database_top_k,
+            hybrid_candidate_beam_width=self.hybrid_candidate_beam_width,
+            respect_reaction_direction=self.respect_reaction_direction,
+            allow_unknown_direction=self.allow_unknown_direction,
+            source_aware_selection=self.source_aware_selection,
+            mcts_exploration_constant=self.mcts_exploration_constant,
+            mcts_epsilon=self.mcts_epsilon,
+            mcts_random_seed=self.mcts_random_seed,
         )
 
         # info_path = os.path.join(dirpath , self.condition_config['info_path'])
@@ -630,10 +704,22 @@ class RSPlanner:
             return sorted_all_succ_routes
 
 
+    def get_agent_tools(self):
+        """Return framework-neutral tools after ``prepare_plan`` is called."""
+        from retro_planner.agent_tools import ChemEnzyAgentToolkit
+
+        return ChemEnzyAgentToolkit(self)
+
+    def invoke_agent_tool(self, name, payload):
+        """Invoke one registered local tool by name."""
+        return self.get_agent_tools().invoke(name, payload)
+
     def plan(self, target_mol):
         # target_mol = canonicalize_smiles(target_mol)
         t0 = time.time()
         succ, msg = self.plan_handle(target_mol)
+        self.last_search_metadata = dict(
+            getattr(self.plan_handle, "last_metadata", {}))
 
         if succ:
             all_succ_routes = msg[2]
@@ -650,6 +736,7 @@ class RSPlanner:
                     route.dict_route for route in sorted_all_succ_routes
                 ],
                 "first_succ_time": msg[3],
+                "search_enhancements": self.last_search_metadata,
             }
             return self.result
 
